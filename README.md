@@ -2,7 +2,7 @@
 
 This is a plugin for [Chunky](https://github.com/chunky-dev/chunky), which harnesses the power of the GPU with OpenCL 1.2+ to accelerate rendering.
 
-#### Disclaimer: This is not the original; for the original chunky-opencl, go to [chunky-opencl](https://github.com/chunky-dev/chunky-opencl). I, myself, do not know much Java, so this was largely coded by AI through a lot of trial and error.
+#### Disclaimer: This is not the original; for the original chunky-opencl, go to [chunky-opencl](https://github.com/chunky-dev/chunky-opencl). I, myself, do not know much Java, so this was largely coded by Claude through a lot of trial and error.
 
 The goal of this fork is for the GPU renderer to produce the same image as Chunky's CPU path tracer, only much faster.
 
