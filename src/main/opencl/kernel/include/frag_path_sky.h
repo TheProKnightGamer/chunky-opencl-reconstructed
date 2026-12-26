@@ -17,12 +17,20 @@
 
             // Camera is submerged and the primary ray found nothing — the
             // unloaded-chunk horizon. CPU sets solid black here
-            // (PathTracer.java:69); return the infinitely-deep-water colour
-            // instead, matching the depth>0 escape above so the horizon and the
-            // bounced light agree instead of meeting at a hard black edge.
+            // (PathTracer.java:69); return the light an infinitely deep water
+            // column scatters toward the camera instead, the same as the path
+            // step does for a branch that runs out of the scene under water, so
+            // the horizon and the bounced light agree instead of meeting at a
+            // hard black edge.
             if (ray.inWater) {
-                color = Water_inscatter((float3)(0.0f), scene.waterColor,
-                    Water_scatterLight((float3)(0.0f), dot(ray.direction, sun.sw), waterSunLight, waterSkyLight));
+                float wT;
+                float3 wWeight = Water_sampleScatter(scene.waterVisibility,
+                    Water_sceneExit(ray.origin, ray.direction, scene.octreeSize), true, random, &wT);
+                bool wToSky;
+                float3 wDir = Water_sampleLightDir(sun.sw, scene.waterIor, random, &wToSky);
+                color = wWeight * Water_scatterAlbedo(scene.waterColor) * Water_traceScatterLight(scene,
+                    textureAtlas, skyTexture, cachedSkyIntensity, sun.sw, waterSunEmittance,
+                    ray.origin + ray.direction * wT, ray.direction, wDir, wToSky, strictDirectLight);
             }
 
             if (fogConfig.mode != FOG_MODE_NONE) {

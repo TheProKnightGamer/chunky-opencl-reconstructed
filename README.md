@@ -81,7 +81,7 @@ Add these as JVM options in the Chunky Launcher. None are needed for normal use.
 | Option | Default | Effect |
 | --- | --- | --- |
 | `-Dchunkycl.wavefront=false` | `true` | Render with the single-kernel renderer instead of the wavefront one. |
-| `-Dchunkycl.wavefront.stateMB=N` | `1024` | GPU memory budget for wavefront path state (432 bytes per pixel, also capped at a sixth of GPU memory). Larger frames render in chunks. |
+| `-Dchunkycl.wavefront.stateMB=N` | `1024` | GPU memory budget for wavefront path state (440 bytes per pixel, also capped at a sixth of GPU memory). Larger frames render in chunks. |
 | `-Dchunkycl.nvMaxRegisters=N` | `128` | NVIDIA only: register cap for the render kernel. `0` leaves it to the compiler. |
 
 ## Compatibility

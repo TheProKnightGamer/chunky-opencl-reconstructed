@@ -5,6 +5,9 @@
 // One bounce of one branch (the body of the depth loop). With PATH_WAVEFRONT
 // the ray was traced by wfExtend (wfHit, record), and the shadow rays plus the
 // colour terms that precede them are handed to wfConnect (wf* locals).
+                    // The branch ran out of the scene under water (see below).
+                    bool wEscaped = false;
+
                     // For depth > 0, find next intersection
                     if (depth > 0) {
 #if PATH_WAVEFRONT
@@ -21,43 +24,41 @@
                             // octree has no blocks there and a level or downward ray
                             // never reaches the water plane. CPU hard-codes this to
                             // solid black (PathTracer.java:69), which is the black
-                            // horizon. An infinitely deep water column is not black;
-                            // it is the transmittance-0 limit of the fog above, i.e.
-                            // fully saturated in-scattered water colour.
+                            // horizon. An infinitely deep water column is not black:
+                            // it is a water segment that never ends. Its in-scattered
+                            // light is added below like any other segment's, with the
+                            // column cut where the ray leaves the scene, and then the
+                            // branch ends.
                             if (bRay.inWater) {
-                                branchColor += throughput * Water_inscatter((float3)(0.0f),
-                                    scene.waterColor,
-                                    Water_scatterLight((float3)(0.0f), dot(bRay.direction, sun.sw), waterSunLight, waterSkyLight));
-                                throughput = (float3)(0.0f);
-                                totalWaterDistance = 0.0f;
+                                wEscaped = true;
+                                record.distance = Water_sceneExit(bRay.origin, bRay.direction, scene.octreeSize);
+                            } else {
+                                intersectSky(skyTexture, cachedSkyIntensity, sun, textureAtlas, bRay, &sample, sunDiffuseSun);
+                                throughput *= sample.color.xyz;
+                                branchColor += sample.emittance * throughput;
+
+                                // CPU: only apply sky fog on specular sky hits (not diffuse).
+                                // Diffuse sky hits skip sky fog entirely.
+                                if (fogConfig.mode != FOG_MODE_NONE && lastWasSpecular) {
+                                    float3 skyFogSunAtt2 = (float3)(0.0f);
+                                    float skyFogSunInt2 = 0.0f;
+#if !PATH_WAVEFRONT // layered fog renders with the megakernel
+                                    if (fogConfig.mode == FOG_MODE_LAYERED) {
+                                        float skyScatterOff2 = Fog_sampleSkyScatterOffset(fogConfig, bRay.origin, bRay.direction, scene.yMin, scene.yMax, random);
+                                        float3 skyScatterPos2 = bRay.origin + bRay.direction * skyScatterOff2;
+                                        skyFogSunAtt2 = getDirectLightAttenuation(scene, textureAtlas,
+                                            skyScatterPos2, sun.sw, FOG_LIMIT, strictDirectLight);
+                                        // Inscatter scale is 1.0 (the sun-visibility
+                                        // alpha is already in skyFogSunAtt2), not sun
+                                        // intensity — matching CPU Fog.addLayeredFog.
+                                        skyFogSunInt2 = 1.0f;
+                                    }
+#endif
+                                    Fog_addSkyFog(fogConfig, &branchColor, bRay.origin, bRay.direction,
+                                                  skyFogSunAtt2, skyFogSunInt2);
+                                }
                                 break;
                             }
-
-                            intersectSky(skyTexture, cachedSkyIntensity, sun, textureAtlas, bRay, &sample, sunDiffuseSun);
-                            throughput *= sample.color.xyz;
-                            branchColor += sample.emittance * throughput;
-
-                            // CPU: only apply sky fog on specular sky hits (not diffuse).
-                            // Diffuse sky hits skip sky fog entirely.
-                            if (fogConfig.mode != FOG_MODE_NONE && lastWasSpecular) {
-                                float3 skyFogSunAtt2 = (float3)(0.0f);
-                                float skyFogSunInt2 = 0.0f;
-#if !PATH_WAVEFRONT // layered fog renders with the megakernel
-                                if (fogConfig.mode == FOG_MODE_LAYERED) {
-                                    float skyScatterOff2 = Fog_sampleSkyScatterOffset(fogConfig, bRay.origin, bRay.direction, scene.yMin, scene.yMax, random);
-                                    float3 skyScatterPos2 = bRay.origin + bRay.direction * skyScatterOff2;
-                                    skyFogSunAtt2 = getDirectLightAttenuation(scene, textureAtlas,
-                                        skyScatterPos2, sun.sw, FOG_LIMIT, strictDirectLight);
-                                    // Inscatter scale is 1.0 (the sun-visibility
-                                    // alpha is already in skyFogSunAtt2), not sun
-                                    // intensity — matching CPU Fog.addLayeredFog.
-                                    skyFogSunInt2 = 1.0f;
-                                }
-#endif
-                                Fog_addSkyFog(fogConfig, &branchColor, bRay.origin, bRay.direction,
-                                              skyFogSunAtt2, skyFogSunInt2);
-                            }
-                            break;
                         }
 
                         // Track water distance (for Beer's-law water fog). Air/
@@ -74,41 +75,50 @@
                     float3 hitPos = bRay.origin + bRay.direction * record.distance;
 
                     // Apply biome tinting (depth > 0 only; depth 0 was already tinted)
-                    if (depth > 0) {
+                    if (depth > 0 && !wEscaped) {
                         applyBiomeTint(scene, &sample, hitPos);
                     }
 
                     // Water fog: per-channel absorption PLUS in-scattering.
                     // The absorption half is Beer's law as before but tinted, so
-                    // depth reads blue-green. The in-scatter half is the new part
-                    // and the reason underwater no longer decays to black: light
-                    // the segment removed is partly returned as a water-coloured
-                    // haze. Computed inline from values already in SceneConfig —
-                    // memory §14 reverted an earlier attempt at this because a
-                    // persistent float3 in the depth loop blew the register budget
-                    // and crashed with CL_OUT_OF_RESOURCES. Do NOT hoist these.
+                    // depth reads blue-green. The in-scatter half is the light the
+                    // water scatters into the path: the sunlight or skylight that
+                    // reaches a point of this segment, found with a shadow ray from
+                    // there (water.h, "Water volume optics"), so the haze darkens
+                    // with depth and in shadow by itself.
+                    //
+                    // memory §14: a persistent float3 in the depth loop once blew
+                    // the register budget (CL_OUT_OF_RESOURCES). Everything here is
+                    // scoped to this block. Do NOT hoist it.
                     if (totalWaterDistance > 0.0f) {
                         float3 fogAtt = Water_extinction(totalWaterDistance, scene.waterVisibility);
-                        // Sample the sunlight actually reaching a random point
-                        // inside this water segment, the same way layered ground
-                        // fog samples its scatter point. This is what makes depth
-                        // darken by itself and puts shafts behind geometry.
-                        float3 wScatterPos = bRay.origin + bRay.direction * (record.distance * Random_nextFloat(random));
+                        float wT;
+                        float3 wWeight = Water_sampleScatter(scene.waterVisibility, totalWaterDistance,
+                                                             wEscaped, random, &wT);
+                        if (wWeight.x + wWeight.y + wWeight.z > 0.0f) {
+                            float3 wPos = bRay.origin + bRay.direction * wT;
+                            bool wToSky;
+                            float3 wDir = Water_sampleLightDir(sun.sw, scene.waterIor, random, &wToSky);
+                            float3 wScale = throughput * wWeight * Water_scatterAlbedo(scene.waterColor);
 #if PATH_WAVEFRONT
-                        // Traced and added by wfConnect, before the terms below.
-                        wfWaterPending = true;
-                        wfWaterPos = wScatterPos;
-                        wfWaterThroughput = throughput;
-                        wfWaterAtt = fogAtt;
-                        wfWaterCos = dot(bRay.direction, sun.sw);
+                            // Traced and added by wfConnect, before the terms below.
+                            wfWaterPending = wToSky ? 2 : 1;
+                            wfWaterPos = wPos;
+                            wfWaterScale = wScale;
+                            wfWaterDir = wDir;
+                            wfWaterView = bRay.direction;
 #else
-                        float3 wSunAtt = getDirectLightAttenuation(scene, textureAtlas,
-                            wScatterPos, sun.sw, FOG_LIMIT, strictDirectLight);
-                        branchColor += throughput * Water_inscatter(fogAtt, scene.waterColor,
-                            Water_scatterLight(wSunAtt, dot(bRay.direction, sun.sw), waterSunLight, waterSkyLight));
+                            branchColor += wScale * Water_traceScatterLight(scene, textureAtlas,
+                                skyTexture, cachedSkyIntensity, sun.sw, waterSunEmittance,
+                                wPos, bRay.direction, wDir, wToSky, strictDirectLight);
 #endif
+                        }
                         throughput *= fogAtt;
                         totalWaterDistance = 0.0f;
+                    }
+                    if (wEscaped) {
+                        throughput = (float3)(0.0f);
+                        break;
                     }
 
                     MaterialPdfSample pdfSample = Material_samplePdf(material, record, sample, bRay, random,

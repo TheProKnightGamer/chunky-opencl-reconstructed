@@ -131,12 +131,12 @@ public class OpenClPathTracingRenderer implements Renderer {
     // NVIDIA; scenes using a feature the wavefront kernels leave out render with
     // the megakernel (wavefrontSupports).
     /** WF_FIELDS in kernel/wavefront.h: floats of path state per pixel. */
-    static final int WAVEFRONT_STATE_FIELDS = 108;
+    static final int WAVEFRONT_STATE_FIELDS = 110;
     /**
      * Cap on the path-state buffer (also at most a sixth of the device's memory);
      * frames needing more render in several chunks. Each chunk adds launch tails:
      * on an RTX 3070 at 1080p, two chunks were 4-5% slower than one and four
-     * chunks 12-15% slower, so this is sized for 1080p in one chunk (896 MB).
+     * chunks 12-15% slower, so this is sized for 1080p in one chunk (912 MB).
      * -Dchunkycl.wavefront.stateMB=N overrides.
      */
     private static final long WAVEFRONT_STATE_BUDGET_BYTES =

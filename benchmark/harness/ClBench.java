@@ -195,9 +195,9 @@ public class ClBench {
         ClSceneLoader loader = new ClSceneLoader(ctx);
         t0 = System.nanoTime();
         if (!loader.ensureLoad(scene)) throw new RuntimeException("scene export failed");
-        System.out.printf("GPU export in %.1fs; matPalette words=%d; biome data %d wide x %d levels; sky ambient %s%n",
+        System.out.printf("GPU export in %.1fs; matPalette words=%d; biome data %d wide x %d levels%n",
                 (System.nanoTime() - t0) / 1e9, loader.getMaterialPalette().wordCount(),
-                loader.getBiomeDataSize(), loader.getBiomeYLevels(), Arrays.toString(loader.getSky().skyAmbient));
+                loader.getBiomeDataSize(), loader.getBiomeYLevels());
 
         if (A.containsKey("validate")) {
             validate(ctx, loader);
@@ -246,7 +246,7 @@ public class ClBench {
         WF_CHUNK = Math.min(pixelCount, iarg("wfChunk", pixelCount));
         // WF_FIELDS in kernel/wavefront.h floats per pixel of the chunk.
         cl_mem wfState = anyWf ? clCreateBuffer(ctx.context, CL_MEM_READ_WRITE,
-                (long) WF_CHUNK * iarg("wfFields", 108) * 4, null, null) : null;
+                (long) WF_CHUNK * iarg("wfFields", 110) * 4, null, null) : null;
         if (anyWf) KEEP_ALIVE.add(wfState);
         int matCacheWords = Math.min(iarg("matCache", 8192), loader.getMaterialPalette().wordCount());
 

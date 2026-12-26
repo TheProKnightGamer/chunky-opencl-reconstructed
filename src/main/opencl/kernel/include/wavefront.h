@@ -55,14 +55,14 @@
 #define WF_SUN_A         86   // float3: sun colour * power * cosine factor
 #define WF_SUN_B         89   // float3: throughput * surface colour
 #define WF_ENDED         92   // int: the branch ended at this bounce
-#define WF_WATER         93   // int: a water in-scatter query is pending
-#define WF_WATER_POS     94   // float3
-#define WF_WATER_TP      97   // float3: throughput before the segment's extinction
-#define WF_WATER_ATT    100   // float3: the segment's extinction
-#define WF_WATER_COS    103
-#define WF_EMIT         104   // int: an emission term is pending
-#define WF_EMIT_COLOR   105   // float3
-#define WF_FIELDS       108
+#define WF_WATER         93   // int: a water in-scatter query is pending, 1: sun ray, 2: sky ray
+#define WF_WATER_POS     94   // float3: the scatter point
+#define WF_WATER_SCALE   97   // float3: throughput * scatter weight * albedo
+#define WF_WATER_DIR    100   // float3: the shadow ray's direction
+#define WF_WATER_VIEW   103   // float3: the segment's direction
+#define WF_EMIT         106   // int: an emission term is pending
+#define WF_EMIT_COLOR   107   // float3
+#define WF_FIELDS       110
 
 // In a wavefront kernel: field f of the current pixel (gid).
 #define WF(f) st[(size_t)(f) * (size_t)chunkCap + (size_t)(gid - chunkBase)]

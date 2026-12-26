@@ -135,6 +135,7 @@ __kernel void preview(
     scene.waterPlaneChunkClip = (waterConfig[2] > 0.5f);
     scene.octreeSize = waterConfig[3];
     scene.waterColor = (float3)(waterConfig[7], waterConfig[8], waterConfig[9]);
+    scene.waterTextureColor = (float3)(waterConfig[24], waterConfig[25], waterConfig[26]);
     scene.useCustomWaterColor = (waterConfig[10] > 0.5f);
     scene.waterIor = waterConfig[11];
     scene.waterOpacity = waterConfig[16];

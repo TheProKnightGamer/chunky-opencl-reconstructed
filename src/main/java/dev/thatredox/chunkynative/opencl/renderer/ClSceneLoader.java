@@ -286,8 +286,8 @@ public class ClSceneLoader extends AbstractSceneLoader {
         //                       animationTime, visibility, r, g, b, useCustomColor, ior,
         //                       shaderIterations, shaderFrequency, shaderAmplitude, shaderSpeed,
         //                       waterOpacity, hasWaterBlocks, waterMinX, waterMinY, waterMinZ,
-        //                       waterMaxX, waterMaxY, waterMaxZ, skyAmbientR, skyAmbientG,
-        //                       skyAmbientB]
+        //                       waterMaxX, waterMaxY, waterMaxZ, waterTextureR,
+        //                       waterTextureG, waterTextureB]
         int octreeSize = 1 << scene.getWorldOctree().getDepth();
         WaterShadingStrategy waterStrategy = scene.getWaterShadingStrategy();
 
@@ -341,11 +341,11 @@ public class ClSceneLoader extends AbstractSceneLoader {
             waterData[17] = 1.0f;
             for (int i = 0; i < 6; i++) waterData[18 + i] = waterBounds[i];
         }
-        // The skylight lighting the water's in-scattering, so it follows the real sky
-        // (dark at night) instead of a fixed glow. See ClSky.skyAmbient.
-        if (clSky != null) {
-            for (int i = 0; i < 3; i++) waterData[24 + i] = clSky.skyAmbient[i];
-        }
+        // The water texture's average colour, which Chunky multiplies by the biome's
+        // water colour to colour water (WaterModel). Alpha-weighted and linear, as
+        // getAvgColorLinear returns it: 0.32 grey for the vanilla texture.
+        float[] waterTexture = Texture.water.getAvgColorLinear();
+        for (int i = 0; i < 3; i++) waterData[24 + i] = waterTexture[i];
 
         if (!Arrays.equals(waterData, prevWaterData)) {
             prevWaterData = waterData;

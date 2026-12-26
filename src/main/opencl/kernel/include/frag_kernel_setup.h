@@ -43,7 +43,8 @@
     // Load water config: [enabled, height, chunkClip, octreeSize, shadingStrategy,
     //                      animationTime, visibility, r, g, b, useCustomColor, ior,
     //                      shaderIterations, shaderFrequency, shaderAmplitude, shaderSpeed,
-    //                      waterOpacity]
+    //                      waterOpacity, hasWaterBlocks, water bounds (6),
+    //                      water texture colour (3)]
     scene.waterPlaneEnabled = (waterConfig[0] > 0.5f);
     scene.waterPlaneHeight = waterConfig[1];
     scene.waterPlaneChunkClip = (waterConfig[2] > 0.5f);
@@ -52,6 +53,7 @@
     scene.animationTime = waterConfig[5];
     scene.waterVisibility = waterConfig[6];
     scene.waterColor = (float3)(waterConfig[7], waterConfig[8], waterConfig[9]);
+    scene.waterTextureColor = (float3)(waterConfig[24], waterConfig[25], waterConfig[26]);
     scene.useCustomWaterColor = (waterConfig[10] > 0.5f);
     scene.waterIor = waterConfig[11];
     scene.waterShaderParams.iterations = (int)waterConfig[12];
@@ -128,9 +130,8 @@
     // slots 14 and 15). Saves one pow() and one divide per work-item.
     float cachedSunPower = sun.intensityPowGamma;
     float cachedSunLumInv = sun.luminosityInv;
-    // Light for water in-scattering, relative to the default day it was tuned in.
-    float3 waterSunLight = Water_sunLight(sun.color.xyz, cachedSunPower);
-    float waterSkyLight = Water_skyLight((float3)(waterConfig[24], waterConfig[25], waterConfig[26]));
+    // The sun's light as a diffuse surface sees it, for water in-scattering.
+    float3 waterSunEmittance = sun.color.xyz * cachedSunPower;
     int gc_cellSize = 0, gc_offsetX = 0, gc_sizeX = 0;
     int gc_offsetY = 0, gc_sizeY = 0, gc_offsetZ = 0, gc_sizeZ = 0;
     if (emittersEnabled && samplingStrategy != 0 && gridConfig[2] > 0) {

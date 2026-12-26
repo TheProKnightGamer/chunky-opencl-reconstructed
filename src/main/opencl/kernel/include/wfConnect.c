@@ -55,6 +55,7 @@ __kernel void wfConnect(
 
         // One getDirectLightAttenuation call site for the water, sun and fog rays:
         // inlined once, the kernel needs far fewer registers than with three.
+        // Water_traceScatterLight is the megakernel's version of the water ray.
         float3 waterAtt = (float3)(0.0f), sunAtt = (float3)(0.0f), wfFogAtt = (float3)(0.0f);
         __attribute__((opencl_unroll_hint(1)))
         for (int q = 0; q < 3; q++) {
@@ -62,16 +63,27 @@ __kernel void wfConnect(
             if (!active) continue;
             float3 origin = q == 0 ? wfLoadF3(st, cap, idx, WF_WATER_POS)
                           : (q == 1 ? wfLoadF3(st, cap, idx, WF_SUN_ORIGIN) : fogPos);
-            float3 dir = q == 1 ? wfLoadF3(st, cap, idx, WF_SUN_DIR) : sun.sw;
+            float3 dir = q == 0 ? wfLoadF3(st, cap, idx, WF_WATER_DIR)
+                       : (q == 1 ? wfLoadF3(st, cap, idx, WF_SUN_DIR) : sun.sw);
             float3 att = getDirectLightAttenuation(scene, textureAtlas, origin, dir, FOG_LIMIT, strictDirectLight);
             if (q == 0) waterAtt = att; else if (q == 1) sunAtt = att; else wfFogAtt = att;
         }
 
         float3 branchColor = wfLoadF3(st, cap, idx, WF_BRANCH_COLOR);
         if (waterPending) {
-            branchColor += wfLoadF3(st, cap, idx, WF_WATER_TP) * Water_inscatter(
-                wfLoadF3(st, cap, idx, WF_WATER_ATT), scene.waterColor,
-                Water_scatterLight(waterAtt, WF(WF_WATER_COS), waterSunLight, waterSkyLight));
+            bool toSky = as_int(WF(WF_WATER)) == 2;
+            float3 dir = wfLoadF3(st, cap, idx, WF_WATER_DIR);
+            MaterialSample sky;
+            sky.color = (float4)(0.0f);
+            if (toSky) {
+                Ray skyRay;
+                skyRay.origin = wfLoadF3(st, cap, idx, WF_WATER_POS);
+                skyRay.direction = Water_skyAbove(dir, scene.waterIor);
+                Sky_intersect(skyTexture, cachedSkyIntensity, skyRay, &sky);
+            }
+            branchColor += wfLoadF3(st, cap, idx, WF_WATER_SCALE) * Water_scatterLight(
+                wfLoadF3(st, cap, idx, WF_WATER_VIEW), dir, toSky, sun.sw, waterSunEmittance,
+                sky.color.xyz, waterAtt);
             WF(WF_WATER) = as_float(0);
         }
         if (emitPending) {
