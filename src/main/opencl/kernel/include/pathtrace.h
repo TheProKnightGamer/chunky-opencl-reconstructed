@@ -355,4 +355,23 @@ float3 getDirectLightAttenuation(
     return attenuation * alphaAtt;
 }
 
+// The light a point in the water scatters toward the viewer (Water_scatterLight),
+// traced on the spot along dir (Water_sampleLightDir). wfConnect traces the same
+// ray for the wavefront kernels.
+float3 Water_traceScatterLight(SceneConfig scene, image2d_array_t atlas, image2d_t skyTexture,
+                               float skyIntensity, float3 sunDir, float3 sunEmittance,
+                               float3 pos, float3 viewDir, float3 dir, bool toSky,
+                               bool strictDirectLight) {
+    float3 att = getDirectLightAttenuation(scene, atlas, pos, dir, FOG_LIMIT, strictDirectLight);
+    MaterialSample sky;
+    sky.color = (float4)(0.0f);
+    if (toSky) {
+        Ray skyRay;
+        skyRay.origin = pos;
+        skyRay.direction = Water_skyAbove(dir, scene.waterIor);
+        Sky_intersect(skyTexture, skyIntensity, skyRay, &sky);
+    }
+    return Water_scatterLight(viewDir, dir, toSky, sunDir, sunEmittance, sky.color.xyz, att);
+}
+
 #endif

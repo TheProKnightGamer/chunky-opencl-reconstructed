@@ -45,6 +45,11 @@ public class ChunkyCl implements Plugin {
             return;
         }
 
+        // Install the modded-sign crash fix before OpenCL setup: scene loading
+        // crashes on malformed sign NBT regardless of which renderer is used,
+        // so this must also be active on the CPU-fallback path below.
+        dev.thatredox.chunkynative.compat.SignBlockCompat.install(chunky);
+
         // Verify the OpenCL native library is loadable before registering renderers.
         try {
             Class.forName("org.jocl.CL");

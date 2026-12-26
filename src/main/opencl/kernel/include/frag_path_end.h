@@ -9,15 +9,13 @@
                 // effectiveDepth == 0 (i.e. rayDepth = 1): every other exit from
                 // the depth loop has already consumed and zeroed
                 // totalWaterDistance in the same iteration that accumulated it.
-                // Deliberately AMBIENT-ONLY — no sun sample. Spending another
-                // getDirectLightAttenuation (and its register budget, see §14) on
-                // a degenerate one-bounce render is not worth it; the trade is
-                // that rayDepth = 1 underwater renders darker than rayDepth >= 2.
+                // Deliberately absorption only, no in-scattering: tracing its
+                // shadow rays here (another getDirectLightAttenuation call site
+                // and its register budget, see §14) is not worth it for a
+                // degenerate one-bounce render, so rayDepth = 1 underwater renders
+                // darker than rayDepth >= 2.
                 if (totalWaterDistance > 0.0f) {
-                    float3 fogAtt = Water_extinction(totalWaterDistance, scene.waterVisibility);
-                    branchColor *= fogAtt;
-                    branchColor += throughput * Water_inscatter(fogAtt, scene.waterColor,
-                        Water_scatterLight((float3)(0.0f), dot(bRay.direction, sun.sw), waterSunLight, waterSkyLight));
+                    branchColor *= Water_extinction(totalWaterDistance, scene.waterVisibility);
                 }
 
                 // Apply ground fog. Use scene entry point as fog origin so

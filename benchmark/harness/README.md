@@ -121,7 +121,7 @@ benchmark/harness/run.sh big4k "variants=$V/a/kernel/include|-cl-nv-maxrregcount
 
 `wfProfile=1` prints the GPU time of each wavefront kernel over one frame, and
 `wfChunk=N` renders the frame in chunks of N pixels, as the plugin does when the path
-state (432 bytes per pixel) would pass its 512 MB budget. The images are compared
+state (440 bytes per pixel) would pass its 512 MB budget. The images are compared
 with the megakernel's like any other variant: they match bit for bit apart from
 compiler FMA contraction (99.9%+ of pixels identical).
 

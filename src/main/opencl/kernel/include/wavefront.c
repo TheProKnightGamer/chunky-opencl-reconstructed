@@ -122,11 +122,11 @@ __kernel void wfShade(
         if (effectiveDepth < 0) effectiveDepth = 0;
 
         // Filled by the step for wfConnect.
-        bool wfWaterPending = false;
+        int wfWaterPending = 0;  // 1: toward the sun, 2: toward the sky
         float3 wfWaterPos = (float3)(0.0f);
-        float3 wfWaterThroughput = (float3)(0.0f);
-        float3 wfWaterAtt = (float3)(0.0f);
-        float wfWaterCos = 0.0f;
+        float3 wfWaterScale = (float3)(0.0f);
+        float3 wfWaterDir = (float3)(0.0f);
+        float3 wfWaterView = (float3)(0.0f);
         bool wfEmitPending = false;
         float3 wfEmit = (float3)(0.0f);
         bool wfSunPending = false;
@@ -152,12 +152,12 @@ __kernel void wfShade(
         WF(WF_LAST_SPECULAR) = as_float((int) lastWasSpecular);
         WF(WF_ALIVE) = as_float((int) !ended);
         WF(WF_ENDED) = as_float((int) ended);
-        WF(WF_WATER) = as_float((int) wfWaterPending);
+        WF(WF_WATER) = as_float(wfWaterPending);
         if (wfWaterPending) {
             wfStoreF3(st, cap, idx, WF_WATER_POS, wfWaterPos);
-            wfStoreF3(st, cap, idx, WF_WATER_TP, wfWaterThroughput);
-            wfStoreF3(st, cap, idx, WF_WATER_ATT, wfWaterAtt);
-            WF(WF_WATER_COS) = wfWaterCos;
+            wfStoreF3(st, cap, idx, WF_WATER_SCALE, wfWaterScale);
+            wfStoreF3(st, cap, idx, WF_WATER_DIR, wfWaterDir);
+            wfStoreF3(st, cap, idx, WF_WATER_VIEW, wfWaterView);
         }
         WF(WF_EMIT) = as_float((int) wfEmitPending);
         if (wfEmitPending) wfStoreF3(st, cap, idx, WF_EMIT_COLOR, wfEmit);

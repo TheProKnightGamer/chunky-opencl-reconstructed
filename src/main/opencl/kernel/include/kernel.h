@@ -25,6 +25,7 @@ typedef struct {
     float animationTime;
     float waterVisibility;
     float3 waterColor;
+    float3 waterTextureColor;  // Chunky's water texture, averaged (see Hit_resolveSample)
     bool useCustomWaterColor;
     float waterIor;
     float waterOpacity;
@@ -274,6 +275,17 @@ void Hit_resolveSample(IntersectionRecord record, image2d_array_t atlas, Materia
             sample->isWater = true;
         }
     }
+    // Every water sample above starts from white. Chunky's water colour is its
+    // water texture's average times the biome's water colour (WaterModel:
+    // Texture.water.getAvgColorLinear, then Scene.updateOpacity), so put the
+    // texture in here; applyBiomeTint adds the biome. The texture is a light grey
+    // (0.32 for vanilla), and leaving it out made GPU water three times too
+    // bright and its diffuse reflection 2.7 times as likely: flat, sunlit blue
+    // plastic instead of a dark, reflective surface. A custom water colour
+    // replaces the whole product, as on the CPU.
+    if (sample->isWater && !cfg->useCustomWaterColor) {
+        sample->color.xyz = cfg->waterTextureColor;
+    }
     if ((record.hitKind & HIT_FLAG_WATER_BRANCH) && sample->isWater) {
         if (cfg->useCustomWaterColor) {
             sample->color.xyz = cfg->waterColor;
@@ -436,11 +448,17 @@ void applyBiomeTint(SceneConfig scene, MaterialSample* sample, float3 hitPos) {
             return;
         }
     }
+    // No biome data here (outside the loaded area, e.g. the water plane, or a
+    // scene too large for the biome buffer). CPU Scene.get*Color falls back to
+    // the first biome, ocean, in LINEAR colour ((c / 255)^2.2, Chunky's
+    // ColorUtil.toLinearLut). These used to be the sRGB values
+    // (#71A74D etc. / 255) used as linear, much paler, which is why the ocean
+    // past the loaded chunks showed as a light blue sheet with a hard edge.
     switch (sample->tintType) {
-        case 1: tintColor = colorFromArgb(0xFF71A74D).xyz; break;
-        case 2: tintColor = colorFromArgb(0xFF8EB971).xyz; break;
-        case 3: tintColor = colorFromArgb(0xFF3F76E4).xyz; break;
-        case 4: tintColor = colorFromArgb(0xFF6A7039).xyz; break;
+        case 1: tintColor = (float3)(0.1669f, 0.3941f, 0.0718f); break;  // #71A74D
+        case 2: tintColor = (float3)(0.2758f, 0.4936f, 0.1669f); break;  // #8EB971
+        case 3: tintColor = (float3)(0.0461f, 0.1835f, 0.7818f); break;  // #3F76E4
+        case 4: tintColor = (float3)(0.3636f, 0.1768f, 0.0619f); break;  // #A17448
         default: return;
     }
     sample->color.xyz *= tintColor;

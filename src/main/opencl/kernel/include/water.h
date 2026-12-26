@@ -5,6 +5,7 @@
 #include "rt.h"
 #include "noise.h"
 #include "constants.h"
+#include "random.h"
 
 // Water shading strategies
 #define WATER_SHADING_STILL            0
@@ -181,6 +182,14 @@ bool Water_planeIntersect(Ray ray, float waterPlaneHeight, float octreeSize, boo
 //  scattering at all — so the only thing water can ever do to a ray is subtract
 //  from it, and every underwater path decays to black. That is the "rays die
 //  off" this replaces.
+//
+//  Here water absorbs per colour channel and scatters sunlight and skylight
+//  back into the path (single scattering). Both lights reach a point in the
+//  water only through the water, surface and geometry above it, and shadow rays
+//  measure exactly that, so the haze darkens with depth and goes dark in caves
+//  and under overhangs by itself. Nothing in the water is lit by a constant: an
+//  earlier version added a fixed "ambient skylight" at every depth, which washed
+//  every underwater view out to a bright, flat teal.
 // ===========================================================================
 
 // Per-channel extinction, expressed RELATIVE to the user's waterVisibility.
@@ -192,10 +201,11 @@ bool Water_planeIntersect(Ray ray, float waterPlaneHeight, float octreeSize, boo
 #define WATER_EXTINCTION_G 0.42f
 #define WATER_EXTINCTION_B 0.26f
 
-// Strength of scattering: what fraction of extinguished light comes back into
-// the path instead of being absorbed. 0.0 reproduces the old pure-absorption
-// behaviour (fade to black). This is the master "how murky" knob.
-#define WATER_SCATTER_STRENGTH 0.55f
+// Single-scattering albedo of the channel that scatters most: the share of its
+// extinction that is scattering rather than absorption. The other channels
+// follow the water colour's hue (Water_scatterAlbedo). Below 1, so the water
+// never sends back more light than it takes out of a path.
+#define WATER_SCATTER_ALBEDO 0.8f
 
 // Henyey-Greenstein anisotropy. Water scatters strongly FORWARD, which is why
 // looking toward the sun underwater is a bright haze and looking away is dim and
@@ -206,25 +216,6 @@ bool Water_planeIntersect(Ray ray, float waterPlaneHeight, float octreeSize, boo
 // straight down the sun vector through a long water segment.
 #define WATER_PHASE_MAX 3.0f
 
-// Isotropic skylight permeating the water, under the directional sun term.
-// This is NOT a token epsilon: it is the only thing lighting water the sun
-// cannot reach, so it sets how bright shadowed water AND the deep-water horizon
-// are. It is the level for Chunky's default DAYTIME sky: the kernel scales it by
-// the scene's actual skylight (Water_skyLight), so night water goes dark instead
-// of glowing.
-//
-// >>> RAISE THIS FIRST if the underwater horizon still reads as too dark. <<<
-// Not phase-modulated, by definition — ambient is directionless.
-#define WATER_AMBIENT 0.35f
-
-// The light the tuning above was done in: Chunky's defaults. Luminance of the
-// skylight its default sky gives an upward-facing surface (simulated sky, sun 60
-// degrees up; ClSky.skyAmbient = 0.211, 0.424, 0.691), and the default sun's
-// intensity^2.2 (1.25^2.2). A default scene therefore looks exactly as tuned, and
-// every other sky, time of day or sun setting scales from it.
-#define WATER_DAY_SKY_LUMINANCE 0.398f
-#define WATER_DAY_SUN_POWER 1.6338f
-
 // Caustic contrast. 1.0 is the raw projected-area ratio; higher tightens the
 // bright bands. Paired with WATER_CAUSTIC_MAX, which caps how much a single wave
 // facet may concentrate the sun (energy guard — see Water_causticFactor).
@@ -234,6 +225,13 @@ bool Water_planeIntersect(Ray ray, float waterPlaneHeight, float octreeSize, boo
 // Fallback scattering albedo for a colourless water setting (clear open water).
 #define WATER_ALBEDO_FALLBACK ((float3)(0.12f, 0.45f, 0.62f))
 
+// Extinction coefficients per block. A visibility of 0 (CPU: opaque black water)
+// is treated as a thousandth of a block.
+float3 Water_sigma(float waterVisibility) {
+    return (float3)(WATER_EXTINCTION_R, WATER_EXTINCTION_G, WATER_EXTINCTION_B)
+         / fmax(waterVisibility, 1e-3f);
+}
+
 // Transmittance of a water segment, per colour channel.
 float3 Water_extinction(float distance, float waterVisibility) {
     if (waterVisibility <= 0) return (float3)(0.0f);
@@ -242,26 +240,21 @@ float3 Water_extinction(float distance, float waterVisibility) {
 }
 
 // Scattering albedo, derived from the scene's water colour by keeping its HUE
-// and renormalising its MAGNITUDE.
+// and renormalising its MAGNITUDE to WATER_SCATTER_ALBEDO.
 //
-// This renormalisation is essential, not cosmetic. Chunky's waterColor is an
-// ABSORPTION tint and its default is (0.03, 0.13, 0.16) — very dark. Feeding
-// that in directly as a scattering albedo makes in-scattered light about 6x too
-// dim and every underwater scene still reads as black, which is the exact bug
-// this section exists to fix. Dividing by the max channel keeps the user's
-// colour choice meaningful while decoupling brightness from it, so the two
-// concerns stay independently tunable.
+// Chunky's waterColor is an ABSORPTION tint and its default is (0.03, 0.13,
+// 0.16) — very dark. Fed in directly as a scattering albedo it would make every
+// underwater scene read as black. Dividing by the max channel keeps the user's
+// colour choice meaningful while decoupling brightness from it.
 float3 Water_scatterAlbedo(float3 waterColor) {
     float m = fmax(waterColor.x, fmax(waterColor.y, waterColor.z));
     if (m < 1e-4f) return WATER_ALBEDO_FALLBACK;
-    return waterColor / m;
+    return waterColor * (WATER_SCATTER_ALBEDO / m);
 }
 
-// Henyey-Greenstein phase function, normalised so g = 0 returns exactly 1.0.
-// That normalisation matters: it keeps overall brightness independent of the
-// anisotropy knob, so WATER_SCATTER_G can be tuned for LOOK without also having
-// to re-tune WATER_SCATTER_STRENGTH for exposure.
-// cosTheta is dot(viewDir, sunDir), so +1 means looking straight at the sun.
+// Henyey-Greenstein phase function, normalised so g = 0 returns exactly 1.0
+// (the true phase function is this over 4 pi). cosTheta is dot(viewDir,
+// lightDir), so +1 means looking straight at the light.
 float Water_phase(float cosTheta) {
     float g2 = WATER_SCATTER_G * WATER_SCATTER_G;
     float d = 1.0f + g2 - 2.0f * WATER_SCATTER_G * cosTheta;
@@ -269,36 +262,91 @@ float Water_phase(float cosTheta) {
     return clamp((1.0f - g2) / (d * sqrt(d)), 0.0f, WATER_PHASE_MAX);
 }
 
-// Radiance scattered INTO a segment with the given transmittance. Whatever the
-// segment removed (1 - transmittance) partly comes back, tinted by the water's
-// scattering albedo, so thick water settles to a lit haze rather than to black.
+// Where along a water segment light is scattered into the path, and how much
+// that point stands for, per channel: the in-scattered light of the segment is
+// the light at the returned distance *t times the returned weight.
 //
-// `light` is the ACTUAL sunlight reaching a point inside the segment, not a flat
-// constant. That is what buys the realism: because the shadow ray that produced
-// it was itself attenuated by Water_extinction on the way down, deep water
-// darkens on its own, shafts appear behind geometry, and the caustic modulation
-// carries into the volume — none of which needs to be faked separately.
-float3 Water_inscatter(float3 transmittance, float3 waterColor, float3 light) {
-    return ((float3)(1.0f) - transmittance) * Water_scatterAlbedo(waterColor)
-         * light * WATER_SCATTER_STRENGTH;
+// The distance is drawn in proportion to how much light from there still
+// reaches the start of the segment, sigma * exp(-sigma * t), not uniformly: near
+// water dominates what is seen, and a uniform point over-weighted the far,
+// deeper end of long segments. One channel's falloff is picked at random and
+// every channel is weighted by its own against the average of the three, which
+// keeps all three unbiased with weights of at most 3.
+//
+// A segment that ends at a surface (open = false) returns a zero weight when the
+// drawn distance lies past its end: short segments, which scatter little, then
+// trace no scatter rays at all. A segment that runs out of the scene (open =
+// true) is an infinitely deep column: past `len` the point just inside its end
+// stands for the rest of the column.
+float3 Water_sampleScatter(float waterVisibility, float len, bool open, Random random, float* t) {
+    float3 sigma = Water_sigma(waterVisibility);
+    float pick = Random_nextFloat(random) * 3.0f;
+    float s = pick < 1.0f ? sigma.x : (pick < 2.0f ? sigma.y : sigma.z);
+    float d = -log(1.0f - Random_nextFloat(random)) / s;
+    if (d < len) {
+        *t = d;
+        float3 f = sigma * exp(-sigma * d);
+        return f * (3.0f / (f.x + f.y + f.z));
+    }
+    *t = fmax(len - 0.5f, 0.0f);
+    if (!open) return (float3)(0.0f);
+    float3 e = exp(-sigma * len);
+    return e * (3.0f / fmax(e.x + e.y + e.z, 1e-30f));
 }
 
-// Scene skylight relative to the default day (1.0 = the tuning's sky; ~0 at night).
-// skyAmbient is ClSky.skyAmbient, passed in waterConfig[24..26].
-float Water_skyLight(float3 skyAmbient) {
-    return dot(skyAmbient, (float3)(0.2126f, 0.7152f, 0.0722f)) / WATER_DAY_SKY_LUMINANCE;
+// The chance that a scatter point's one shadow ray goes to the sun rather than
+// to the sky. Half and half while the sun is up; never at night, when a ray
+// toward the sun could only run into the ground.
+float Water_sunChance(float3 sunDir) {
+    return sunDir.y > 0.0f ? 0.5f : 0.0f;
 }
 
-// Sun colour and power relative to the default sun (white, intensity 1.25).
-float3 Water_sunLight(float3 sunColor, float sunPowGamma) {
-    return sunColor * (sunPowGamma / WATER_DAY_SUN_POWER);
+// The direction of a scatter point's shadow ray, and in *toSky which light it
+// samples (Water_sunChance): the sun, or the sky. A sky direction is the way
+// the sky's light travels below the surface, always inside Snell's window (48.6
+// degrees around straight up); the sky direction it was refracted from
+// (Water_skyAbove) is cosine-weighted.
+float3 Water_sampleLightDir(float3 sunDir, float waterIor, Random random, bool* toSky) {
+    *toSky = Random_nextFloat(random) >= Water_sunChance(sunDir);
+    if (!*toSky) return sunDir;
+    float u = Random_nextFloat(random);
+    float c;
+    float s = sincos(2.0f * M_PI_F * Random_nextFloat(random), &c);
+    float r = sqrt(u) / waterIor;
+    return (float3)(r * c, sqrt(1.0f - r * r), r * s);
 }
 
-// The light term for Water_inscatter: the sun's light (colour and power, times
-// its visibility from inside the water) shaped by the phase function, over the
-// isotropic skylight floor scaled to the scene's actual sky.
-float3 Water_scatterLight(float3 sunAttenuation, float cosTheta, float3 sunLight, float skyLight) {
-    return sunAttenuation * sunLight * Water_phase(cosTheta) + (float3)(WATER_AMBIENT * skyLight);
+// The sky direction that a sky direction below the surface was refracted from.
+float3 Water_skyAbove(float3 skyDir, float waterIor) {
+    float2 h = skyDir.xz * waterIor;
+    return (float3)(h.x, sqrt(fmax(1.0f - dot(h, h), 0.0f)), h.y);
+}
+
+// The light a point in the water sends toward the viewer, per unit of the scatter
+// weight and albedo, estimated from one shadow ray along dir
+// (Water_sampleLightDir) that let `att` through. For a sky ray, skyRadiance is
+// the sky in the direction dir was refracted from (Water_skyAbove).
+//
+// The sun gives irradiance pi * colour * power to a surface facing it (that is
+// how Chunky lights a diffuse surface), and the phase function is
+// Water_phase / (4 pi), hence the 1/4. The sky is the same integral, estimated
+// from one direction: cosine-weighted sampling above the surface, and the
+// solid-angle change across it, leave skyRadiance / (4 cos) per sample. Each is
+// divided by the chance it was the one sampled.
+float3 Water_scatterLight(float3 viewDir, float3 dir, bool toSky, float3 sunDir,
+                          float3 sunEmittance, float3 skyRadiance, float3 att) {
+    float p = Water_sunChance(sunDir);
+    float3 light = toSky ? skyRadiance * (1.0f / ((1.0f - p) * dir.y)) : sunEmittance * (1.0f / p);
+    return 0.25f * Water_phase(dot(viewDir, dir)) * light * att;
+}
+
+// Distance along a ray to where it leaves the scene's octree, the cube [0, size]
+// in octree-local coordinates: the end of a water column that runs out of the
+// scene.
+float Water_sceneExit(float3 origin, float3 dir, float size) {
+    float3 invD = select(1.0f / dir, copysign((float3)(1e30f), dir), fabs(dir) < 1e-30f);
+    float3 hi = fmax(-origin * invD, ((float3)(size) - origin) * invD);
+    return fmax(fmin(hi.x, fmin(hi.y, hi.z)), 0.0f);
 }
 
 // Wave normal at a world XZ position, without an IntersectionRecord.
